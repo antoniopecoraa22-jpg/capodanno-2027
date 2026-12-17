@@ -59,7 +59,7 @@
         { id: 'fuori', nome: 'Fuorilista', prezzo: '', tipo: 'fuorilista', dal: '', al: '' },
         { id: 'omaggio', nome: 'Omaggi', prezzo: 0, tipo: 'omaggio', dal: '', al: '' },
       ],
-      gruppi: [{ id: 'g1', nome: 'Gruppo 1' }, { id: 'g2', nome: 'Gruppo 2' }],
+      gruppi: [{ id: 'g1', nome: 'Gruppo 1', membri: 'Organizzatore 1, Organizzatore 2' }, { id: 'g2', nome: 'Gruppo 2', membri: 'Organizzatore 3' }],
       quote: [], spese, movimenti: [],
     };
   }
@@ -104,7 +104,7 @@
 
   function normalize(d) {
     d.fasce = (d.fasce || []).filter((f) => f.id).map((f) => Object.assign(f, { id: String(f.id), dal: isoDay(f.dal), al: isoDay(f.al), tipo: String(f.tipo || 'lista').toLowerCase() }));
-    d.gruppi = (d.gruppi || []).filter((g) => g.id).map((g) => Object.assign(g, { id: String(g.id) }));
+    d.gruppi = (d.gruppi || []).filter((g) => g.id).map((g) => Object.assign(g, { id: String(g.id), membriList: String(g.membri || '').split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) }));
     d.organizzatori = (d.organizzatori || []).map(String).filter(Boolean);
     ['quote', 'spese', 'movimenti'].forEach((k) => (d[k] = d[k] || []));
     return d;
@@ -134,6 +134,9 @@
   const gruppoById = (id) => S.data.gruppi.find((g) => g.id === String(id));
   const fasciaNome = (id) => (fasciaById(id) || { nome: id || '—' }).nome;
   const gruppoNome = (id) => (gruppoById(id) || { nome: id || 'Senza gruppo' }).nome;
+  // Il gruppo di una quota è il gruppo di chi l'ha presa (foglio Gruppi, colonna "membri")
+  const gruppoDi = (nome) => S.data.gruppi.find((g) => g.membriList.some((m) => same(m, nome)));
+  const gruppoQuota = (q) => { const g = gruppoDi(q.incassatoDa); return g ? g.id : (gruppoById(q.gruppo) ? String(q.gruppo) : ''); };
   const rigaSpesa = (s) => (num(s.qta) ? num(s.qta) * num(s.prezzo) : num(s.prezzo));
   const isCauzione = (s) => String(s.tipo).toLowerCase() === 'cauzione';
   const isSaldato = (s) => String(s.stato).toUpperCase() === 'SALDATO';
@@ -183,9 +186,10 @@
       return { f, n: qs.length, tot: sum(qs, (q) => num(q.importo)) };
     });
     const ids = d.gruppi.map((g) => g.id);
-    const perGruppo = ids.concat(quote.some((q) => !ids.includes(String(q.gruppo))) ? [''] : []).map((id) => {
-      const qs = quote.filter((q) => (id === '' ? !ids.includes(String(q.gruppo)) : String(q.gruppo) === id));
-      return { id, nome: id === '' ? 'Senza gruppo' : gruppoNome(id), n: qs.length, omaggi: qs.filter(isOmaggio).length, tot: sum(qs, (q) => num(q.importo)) };
+    const perGruppo = ids.concat(quote.some((q) => gruppoQuota(q) === '') ? [''] : []).map((id) => {
+      const qs = quote.filter((q) => gruppoQuota(q) === id);
+      const g = gruppoById(id);
+      return { id, nome: id === '' ? 'Senza gruppo' : gruppoNome(id), membri: g ? g.membriList : [], n: qs.length, omaggi: qs.filter(isOmaggio).length, tot: sum(qs, (q) => num(q.importo)) };
     });
     return { incassi, omaggi, paganti, spese, cauzioni, saldate, daPagare, utile: incassi - spese, perFascia, perGruppo, cassa: cassa() };
   }
@@ -282,7 +286,7 @@
       </table></div>
       <div class="card"><h3>Per gruppo</h3><table>
         <thead><tr><th>Gruppo</th><th class="num">Persone</th><th class="num">Incasso</th></tr></thead>
-        <tbody>${st.perGruppo.map((x) => `<tr class="click" data-goto-gruppo="${esc(x.id)}"><td>${esc(x.nome)}<div class="mini-bar"><span style="width:${(x.n / maxG) * 100}%"></span></div></td><td class="num">${x.n}${x.omaggi ? ` <span class="muted small">(${x.omaggi} omg)</span>` : ''}</td><td class="num">${eur(x.tot)}</td></tr>`).join('')}</tbody>
+        <tbody>${st.perGruppo.map((x) => `<tr class="click" data-goto-gruppo="${esc(x.id)}"><td>${esc(x.nome)}${x.membri.length && !x.membri.every((m) => x.nome.toLowerCase().includes(m.toLowerCase())) ? `<div class="muted small">${esc(x.membri.join(' · '))}</div>` : ''}<div class="mini-bar"><span style="width:${(x.n / maxG) * 100}%"></span></div></td><td class="num">${x.n}${x.omaggi ? ` <span class="muted small">(${x.omaggi} omg)</span>` : ''}</td><td class="num">${eur(x.tot)}</td></tr>`).join('')}</tbody>
       </table></div>
     </div>
 
@@ -304,7 +308,7 @@
     const q = f.q.trim().toLowerCase();
     const rows = all.filter((r) =>
       (f.fascia === 'all' || String(r.fascia) === f.fascia) &&
-      (f.gruppo === 'all' || String(r.gruppo) === f.gruppo) &&
+      (f.gruppo === 'all' || gruppoQuota(r) === f.gruppo) &&
       (!f.mine || same(r.creatoDa, S.me) || same(r.incassatoDa, S.me)) &&
       (!q || `${r.cognome} ${r.nome} ${r.note}`.toLowerCase().includes(q)));
     const chips = [`<button class="chip ${f.fascia === 'all' ? 'active' : ''}" data-fascia="all">Tutte<b>${all.length}</b></button>`]
@@ -312,7 +316,7 @@
 
     const ids = S.data.gruppi.map((g) => g.id);
     const groups = ids.concat(['']).map((id) => ({
-      id, rows: rows.filter((r) => (id === '' ? !ids.includes(String(r.gruppo)) : String(r.gruppo) === id))
+      id, rows: rows.filter((r) => gruppoQuota(r) === id)
         .sort((a, b) => `${a.cognome} ${a.nome}`.localeCompare(`${b.cognome} ${b.nome}`, 'it')),
     })).filter((g) => g.rows.length);
 
@@ -417,28 +421,27 @@
     const fa = fasciaAttuale();
     row = row || {
       fascia: (fa && fa.id) || last.fascia || (S.data.fasce[0] || {}).id,
-      gruppo: last.gruppo || (S.data.gruppi.find((g) => g.nome.toLowerCase().includes(S.me.toLowerCase())) || {}).id || '',
-      incassatoDa: last.incassatoDa || meOrg(),
+      incassatoDa: meOrg(),
     };
     if (isNew) row.importo = num((fasciaById(row.fascia) || {}).prezzo) || '';
     form.innerHTML = `<h2>${isNew ? 'Nuovo ingresso' : 'Modifica ingresso'}</h2>
-      <div class="row2">
-        <label>Fascia<select name="fascia">${S.data.fasce.map((f) => opt(f.id, f.nome + (f.prezzo !== '' ? ` · ${eur(num(f.prezzo))}` : ''), row.fascia)).join('')}</select></label>
-        <label>Gruppo<select name="gruppo">${opt('', 'Senza gruppo', row.gruppo)}${S.data.gruppi.map((g) => opt(g.id, g.nome, row.gruppo)).join('')}</select></label>
-      </div>
+      <label>Fascia<select name="fascia">${S.data.fasce.map((f) => opt(f.id, f.nome + (f.prezzo !== '' ? ` · ${eur(num(f.prezzo))}` : ''), row.fascia)).join('')}</select></label>
       <div class="row2">
         <label>Cognome<input name="cognome" value="${esc(row.cognome)}" required autocapitalize="words"></label>
         <label>Nome<input name="nome" value="${esc(row.nome)}" autocapitalize="words"></label>
       </div>
       <div class="row2">
         <label>Pagato €<input name="importo" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(row.importo)}"></label>
-        <label>Soldi presi da<select name="incassatoDa" required>${orgOpts(row.incassatoDa, '— scegli —')}</select></label>
+        <label>Chi prende la quota<select name="incassatoDa" required>${orgOpts(row.incassatoDa, '— scegli —')}</select></label>
       </div>
+      <p class="hint" id="gruppoHint"></p>
       <label>Note<input name="note" value="${esc(row.note)}" placeholder="es. pagato con Revolut, deve ancora 10 €…"></label>
       <p id="dupWarn" class="hint gold"></p>
       ${stamp(isNew ? null : row)}
       ${footer(isNew, isNew ? '<button type="submit" class="btn" value="again">Salva e aggiungi altro</button>' : '')}`;
 
+    const updGruppo = () => { const g = gruppoDi(form.elements.incassatoDa.value); $('#gruppoHint').textContent = g ? `Va nel gruppo: ${g.nome}` : (form.elements.incassatoDa.value ? 'Questa persona non è in nessun gruppo (foglio Gruppi)' : ''); };
+    form.elements.incassatoDa.onchange = updGruppo; updGruppo();
     const fSel = form.elements.fascia;
     fSel.onchange = () => { const f = fasciaById(fSel.value); form.elements.importo.value = f && f.prezzo !== '' ? num(f.prezzo) : ''; };
     const checkDup = () => {
@@ -454,7 +457,8 @@
       const data = Object.fromEntries(new FormData(form).entries());
       data.cognome = data.cognome.trim(); data.nome = data.nome.trim();
       data.importo = data.importo === '' ? 0 : Number(data.importo);
-      localStorage.setItem(LS_LAST, JSON.stringify({ fascia: data.fascia, gruppo: data.gruppo, incassatoDa: data.incassatoDa }));
+      data.gruppo = (gruppoDi(data.incassatoDa) || {}).id || '';
+      localStorage.setItem(LS_LAST, JSON.stringify({ fascia: data.fascia }));
       const again = e.submitter && e.submitter.value === 'again';
       lockForm(true);
       const ok = await mutate(isNew ? 'add' : 'update', 'Quote', data, row.id);
@@ -586,7 +590,7 @@
       const aoa = [[`${f.nome}  ·  ${CFG.EVENTO || ''}`], ['#', 'COGNOME', 'NOME', 'PAGATO €', 'INCASSATO DA', 'NOTE']];
       const ids = S.data.gruppi.map((g) => g.id);
       ids.concat(['']).forEach((gid) => {
-        const rows = qs.filter((q) => (gid === '' ? !ids.includes(String(q.gruppo)) : String(q.gruppo) === gid))
+        const rows = qs.filter((q) => gruppoQuota(q) === gid)
           .sort((a, b) => `${a.cognome} ${a.nome}`.localeCompare(`${b.cognome} ${b.nome}`, 'it'));
         if (!rows.length && gid === '') return;
         aoa.push([`${(gid === '' ? 'Senza gruppo' : gruppoNome(gid)).toUpperCase()}  ·  ${rows.length} ${rows.length === 1 ? 'persona' : 'persone'}  ·  € ${sum(rows, (r) => num(r.importo))}`]);
