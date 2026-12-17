@@ -11,7 +11,10 @@
 
   // La chiave arriva nel link (https://sito/#chiave) e viene ricordata su questo dispositivo
   const hashKey = decodeURIComponent(location.hash.replace(/^#/, '')).trim();
-  if (hashKey) { localStorage.setItem(LS_KEY, hashKey); history.replaceState(null, '', location.pathname + location.search); }
+  // la chiave resta nel link: così "Aggiungi a Home" su iPhone salva il link completo
+  // (l'app dalla Home ha una memoria separata da Safari e senza chiave non entrerebbe)
+  if (hashKey) localStorage.setItem(LS_KEY, hashKey);
+  else if (localStorage.getItem(LS_KEY)) history.replaceState(null, '', location.pathname + location.search + '#' + encodeURIComponent(localStorage.getItem(LS_KEY)));
 
   const S = {
     me: localStorage.getItem(LS_ME) || '',
@@ -1001,7 +1004,25 @@
     if (document.activeElement && document.activeElement.id === 'fq') return;
     if (await load(true)) render();
   }, Math.max(10, CFG.AGGIORNA_OGNI_SECONDI || 30) * 1000);
-  document.addEventListener('visibilitychange', async () => { if (!document.hidden && appVisible() && !modal.open && !pending && (await load(true))) render(); });
+  // quando si riapre l'app (anche dalla Home): se è uscita una versione nuova si ricarica, altrimenti aggiorna i dati
+  const MIA_VERSIONE = ((document.querySelector('script[src*="app.js"]') || {}).src || '').split('v=')[1] || '';
+  let ultimoControllo = 0;
+  async function versioneNuova() {
+    if (!MIA_VERSIONE || Date.now() - ultimoControllo < 60000) return false;
+    ultimoControllo = Date.now();
+    try {
+      const html = await (await fetch(location.pathname + '?c=' + Date.now(), { cache: 'no-store' })).text();
+      const v = (html.match(/app\.js\?v=([\w.]+)/) || [])[1];
+      return !!v && v !== MIA_VERSIONE;
+    } catch (e) { return false; }
+  }
+  async function riapri() {
+    if (document.hidden) return;
+    if (!modal.open && !pending && (await versioneNuova())) { location.reload(); return; }
+    if (appVisible() && !modal.open && !pending && (await load(true))) render();
+  }
+  document.addEventListener('visibilitychange', riapri);
+  window.addEventListener('pageshow', (e) => { if (e.persisted) riapri(); });
 
   // se cambia la chiave nel link (es. link completo aperto dopo quello sbagliato) ricarica
   window.addEventListener('hashchange', () => { if (location.hash.length > 1) location.reload(); });
