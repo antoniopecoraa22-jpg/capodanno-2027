@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#12101a">
+<title>Capodanno 2027 · Gestionale</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- CHI SEI -->
+<section id="login" class="login hidden">
+  <form id="loginForm" class="card login-card">
+    <div class="brand"><span class="spark">✦</span> <span id="loginTitle">Capodanno</span></div>
+    <p class="muted" style="margin:0">Chi sei? Serve solo per sapere chi inserisce cosa.</p>
+    <div id="whoList" class="chips"></div>
+    <label>Oppure scrivi il tuo nome<input name="nome" autocomplete="name" autocapitalize="words"></label>
+    <button class="btn primary" type="submit">Entra</button>
+    <p id="loginErr" class="err"></p>
+  </form>
+</section>
+
+<!-- APP -->
+<div id="app" class="hidden">
+  <header class="top">
+    <div class="brand"><span class="spark">✦</span> <span id="title">Capodanno</span></div>
+    <nav class="tabs" id="tabs">
+      <button data-view="riepilogo" class="active">Riepilogo</button>
+      <button data-view="ingressi">Ingressi</button>
+      <button data-view="spese">Spese</button>
+      <button data-view="cassa">Cassa</button>
+    </nav>
+    <div class="who">
+      <span id="sync" class="sync" title="Stato sincronizzazione">●</span>
+      <button class="btn ghost sm" id="btnExport" title="Scarica in Excel">⬇ Excel</button>
+      <button class="btn ghost sm" id="btnLogout" title="Cambia nome">👤 <span id="userName"></span></button>
+    </div>
+  </header>
+  <div id="demoBanner" class="banner hidden">Modalità demo — i dati sono salvati solo su questo browser. Collega il Google Sheet in <code>config.js</code> (vedi README).</div>
+  <main id="main"></main>
+  <button id="fab" class="fab" title="Aggiungi">＋</button>
+</div>
+
+<!-- MODAL -->
+<dialog id="modal">
+  <form id="modalForm" method="dialog" class="modal-body"></form>
+</dialog>
+
+<div id="toast" class="toast"></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
+<script src="app.js"></script>
+</body>
+</html>
