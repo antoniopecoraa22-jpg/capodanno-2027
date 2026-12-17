@@ -96,6 +96,7 @@ tfoot td { font-weight: 700; border-top: 1px solid var(--line); border-bottom: n
 .badge.spesa { color: var(--muted); }
 .badge.saldato { color: var(--green); border-color: #5fd39a55; background: #5fd39a14; }
 .badge.dapagare { color: var(--red); border-color: #ff7a7a55; background: #ff7a7a12; }
+.badge.auto { color: var(--gold); border-color: #e7c46a55; cursor: pointer; }
 .badge.revolut { color: var(--blue); border-color: #7ab8ff55; }
 button.badge { background: none; font: inherit; font-size: 12px; cursor: pointer; }
 
@@ -133,7 +134,8 @@ dialog::backdrop { background: #000a; backdrop-filter: blur(3px); }
 @media (max-width: 720px) {
   .top { padding: 10px 12px; gap: 10px; }
   .tabs { order: 3; width: 100%; justify-content: space-between; }
-  .tabs button { flex: 1; padding: 8px 4px; }
+  .tabs { overflow-x: auto; scrollbar-width: none; }
+  .tabs button { flex: 1 0 auto; padding: 8px 7px; font-size: 13.5px; }
   main { padding: 14px 12px 110px; }
   .kpi .val { font-size: 22px; }
   .hide-m { display: none; }
