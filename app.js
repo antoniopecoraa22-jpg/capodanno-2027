@@ -110,24 +110,44 @@
     return d;
   }
 
-  async function mutate(action, table, row, id) {
+  // Salvataggio "ottimista": la modifica si vede subito, il server lavora in sottofondo.
+  // Se il server risponde con un errore la modifica viene annullata e compare un avviso.
+  let pending = 0, lastFail = false;
+  const isTmp = (id) => String(id || '').startsWith('tmp-');
+  function mutate(action, table, row, id) {
+    const key = TABLE_KEY[table];
+    const before = S.data[key].slice();
+    const old = before.find((x) => x.id === id);
+    const desc = (r) => (r ? (r.cognome ? `${r.cognome} ${r.nome || ''}`.trim() : r.voce || `${r.da || ''} → ${r.a || ''}`) : '');
+    const tmpId = 'tmp-' + Math.random().toString(36).slice(2);
+    if (action === 'add') S.data[key].push(Object.assign({}, row, { id: tmpId, creatoDa: S.me, creatoIl: new Date().toISOString() }));
+    if (action === 'update') S.data[key] = S.data[key].map((x) => (x.id === id ? Object.assign({}, x, row, { modificatoDa: S.me }) : x));
+    if (action === 'delete') S.data[key] = S.data[key].filter((x) => x.id !== id);
+    pending++;
     setSync('busy');
-    try {
-      const r = await api({ action, table, row, id });
-      if (!r.ok) throw new Error(r.error);
-      const key = TABLE_KEY[table];
-      if (action === 'add') S.data[key].push(r.row);
-      if (action === 'update') S.data[key] = S.data[key].map((x) => (x.id === id ? r.row : x));
-      if (action === 'delete') S.data[key] = S.data[key].filter((x) => x.id !== id);
-      setSync('');
-      render();
-      return true;
-    } catch (e) {
-      setSync('off');
-      toast(e.message, true);
-      return false;
-    }
+    render();
+    api({ action, table, row, id })
+      .then((r) => {
+        if (!r.ok) throw new Error(r.error);
+        if (action === 'add') S.data[key] = S.data[key].map((x) => (x.id === tmpId ? r.row : x));
+        if (action === 'update') S.data[key] = S.data[key].map((x) => (x.id === id ? r.row : x));
+        lastFail = false;
+      })
+      .catch((e) => {
+        if (action === 'add') S.data[key] = S.data[key].filter((x) => x.id !== tmpId);
+        if (action === 'update' && old) S.data[key] = S.data[key].map((x) => (x.id === id ? old : x));
+        if (action === 'delete' && old) S.data[key].push(old);
+        lastFail = true;
+        toast(`NON salvato: ${desc(row || old)} — ${e.message}. Riprova.`, true);
+      })
+      .finally(() => {
+        pending--;
+        if (!pending) setSync(lastFail ? 'off' : '');
+        render();
+      });
+    return Promise.resolve(true);
   }
+  window.addEventListener('beforeunload', (e) => { if (pending) { e.preventDefault(); e.returnValue = ''; } });
 
   // ------------------------------------------------------------- calcoli
   const fasciaById = (id) => S.data.fasce.find((f) => f.id === String(id));
@@ -610,7 +630,7 @@
     el.textContent = msg;
     el.className = 'toast show' + (bad ? ' bad' : '');
     clearTimeout(toastT);
-    toastT = setTimeout(() => (el.className = 'toast'), bad ? 4500 : 2200);
+    toastT = setTimeout(() => (el.className = 'toast'), bad ? 8000 : 2200);
   }
 
   function showApp() {
@@ -660,6 +680,8 @@
   $('#main').addEventListener('click', (e) => {
     const t = e.target.closest('[data-toggle-stato],[data-edit-spesa],[data-edit-quota],[data-edit-mov],[data-fascia],[data-goto-fascia],[data-goto-gruppo],#fmine');
     if (!t) return;
+    const rid = t.dataset.toggleStato || t.dataset.editSpesa || t.dataset.editQuota || t.dataset.editMov;
+    if (isTmp(rid)) { e.stopPropagation(); return toast('Un attimo, sto ancora salvando questa riga…'); }
     if (t.dataset.toggleStato) { e.stopPropagation(); return toggleStato(t.dataset.toggleStato); }
     if (t.dataset.editSpesa) return formSpesa(S.data.spese.find((s) => s.id === t.dataset.editSpesa));
     if (t.dataset.editQuota) return formQuota(S.data.quote.find((s) => s.id === t.dataset.editQuota));
@@ -682,11 +704,11 @@
   // aggiornamento automatico: si vedono le modifiche degli altri senza ricaricare
   const appVisible = () => !$('#app').classList.contains('hidden');
   setInterval(async () => {
-    if (!appVisible() || modal.open || document.hidden) return;
+    if (!appVisible() || modal.open || document.hidden || pending) return;
     if (document.activeElement && document.activeElement.id === 'fq') return;
     if (await load(true)) render();
   }, Math.max(10, CFG.AGGIORNA_OGNI_SECONDI || 30) * 1000);
-  document.addEventListener('visibilitychange', async () => { if (!document.hidden && appVisible() && !modal.open && (await load(true))) render(); });
+  document.addEventListener('visibilitychange', async () => { if (!document.hidden && appVisible() && !modal.open && !pending && (await load(true))) render(); });
 
   // se cambia la chiave nel link (es. link completo aperto dopo quello sbagliato) ricarica
   window.addEventListener('hashchange', () => { if (location.hash.length > 1) location.reload(); });
