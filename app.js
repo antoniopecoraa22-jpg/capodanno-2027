@@ -610,6 +610,7 @@
   }
 
   function showApp() {
+    $('#loading').classList.add('hidden');
     $('#login').classList.add('hidden');
     $('#app').classList.remove('hidden');
     $('#userName').textContent = S.me;
@@ -618,6 +619,7 @@
   }
 
   function showWho() {
+    $('#loading').classList.add('hidden');
     $('#app').classList.add('hidden');
     $('#login').classList.remove('hidden');
     $('#loginErr').textContent = '';
@@ -627,6 +629,7 @@
   }
 
   function showBlocked(msg) {
+    $('#loading').classList.add('hidden');
     $('#app').classList.add('hidden');
     $('#login').classList.remove('hidden');
     $('#whoList').innerHTML = '';
@@ -680,6 +683,9 @@
     if (await load(true)) render();
   }, Math.max(10, CFG.AGGIORNA_OGNI_SECONDI || 30) * 1000);
   document.addEventListener('visibilitychange', async () => { if (!document.hidden && appVisible() && !modal.open && (await load(true))) render(); });
+
+  // se cambia la chiave nel link (es. link completo aperto dopo quello sbagliato) ricarica
+  window.addEventListener('hashchange', () => { if (location.hash.length > 1) location.reload(); });
 
   // avvio
   document.title = `${CFG.EVENTO || 'Capodanno'} · Gestionale`;
