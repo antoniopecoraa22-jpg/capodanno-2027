@@ -70,6 +70,10 @@
     const t = TABLE_KEY[body.table];
     const now = new Date().toISOString();
     if (body.action === 'load') { save(); return Promise.resolve({ ok: true, data: db }); }
+    if (body.action === 'addMany') {
+      const rows = body.rows.map((r) => Object.assign({}, r, { id: Math.random().toString(36).slice(2), creatoDa: S.me, creatoIl: now }));
+      db[t].push(...rows); save(); return Promise.resolve({ ok: true, rows });
+    }
     if (body.action === 'add') {
       const row = Object.assign({}, body.row, { id: Math.random().toString(36).slice(2), creatoDa: S.me, creatoIl: now });
       db[t].push(row); save(); return Promise.resolve({ ok: true, row });
@@ -146,6 +150,33 @@
         render();
       });
     return Promise.resolve(true);
+  }
+  // Tante righe in una sola chiamata (un solo aggiornamento dell'Excel)
+  function mutateMany(table, rows) {
+    const key = TABLE_KEY[table];
+    const tmpIds = rows.map(() => 'tmp-' + Math.random().toString(36).slice(2));
+    rows.forEach((row, i) => S.data[key].push(Object.assign({}, row, { id: tmpIds[i], creatoDa: S.me, creatoIl: new Date().toISOString() })));
+    pending++;
+    setSync('busy');
+    render();
+    api({ action: 'addMany', table, rows })
+      .then((r) => {
+        if (!r.ok) throw new Error(r.error);
+        const byTmp = {}; tmpIds.forEach((t, i) => (byTmp[t] = r.rows[i]));
+        S.data[key] = S.data[key].map((x) => byTmp[x.id] || x);
+        lastFail = false;
+        toast(`${rows.length} ${rows.length === 1 ? 'persona salvata' : 'persone salvate'} ✓`);
+      })
+      .catch((e) => {
+        S.data[key] = S.data[key].filter((x) => tmpIds.indexOf(x.id) < 0);
+        lastFail = true;
+        toast(`NON salvato l'elenco di ${rows.length} persone — ${e.message}. Riprova.`, true);
+      })
+      .finally(() => {
+        pending--;
+        if (!pending) setSync(lastFail ? 'off' : '');
+        render();
+      });
   }
   window.addEventListener('beforeunload', (e) => { if (pending) { e.preventDefault(); e.returnValue = ''; } });
 
@@ -353,6 +384,7 @@
         <input id="fq" type="search" placeholder="Cerca nome o cognome…" value="${esc(f.q)}">
         <select id="fg"><option value="all">Tutti i gruppi</option>${S.data.gruppi.map((g) => `<option value="${esc(g.id)}" ${f.gruppo === g.id ? 'selected' : ''}>${esc(g.nome)}</option>`).join('')}</select>
         <button class="chip ${f.mine ? 'active' : ''}" id="fmine">Solo i miei</button>
+        <button class="chip" id="felenco">📋 Incolla elenco</button>
       </div>
       <div class="chips">${chips}</div>
       <div class="card scroll" style="padding:6px 8px">
@@ -458,7 +490,9 @@
       <label>Note<input name="note" value="${esc(row.note)}" placeholder="es. pagato con Revolut, deve ancora 10 €…"></label>
       <p id="dupWarn" class="hint gold"></p>
       ${stamp(isNew ? null : row)}
+      ${isNew ? '<p class="hint"><button type="button" class="btn" id="toElenco">📋 Devi inserire più persone? Incolla un elenco</button></p>' : ''}
       ${footer(isNew, isNew ? '<button type="submit" class="btn" value="again">Salva e aggiungi altro</button>' : '')}`;
+    if (isNew) $('#toElenco').onclick = () => formElenco({ fascia: form.elements.fascia.value, importo: form.elements.importo.value, incassatoDa: form.elements.incassatoDa.value, note: form.elements.note.value });
 
     const updGruppo = () => { const g = gruppoDi(form.elements.incassatoDa.value); $('#gruppoHint').textContent = g ? `Va nel gruppo: ${g.nome}` : (form.elements.incassatoDa.value ? 'Questa persona non è in nessun gruppo (foglio Gruppi)' : ''); };
     form.elements.incassatoDa.onchange = updGruppo; updGruppo();
@@ -478,7 +512,7 @@
       data.cognome = data.cognome.trim(); data.nome = data.nome.trim();
       data.importo = data.importo === '' ? 0 : Number(data.importo);
       data.gruppo = (gruppoDi(data.incassatoDa) || {}).id || '';
-      localStorage.setItem(LS_LAST, JSON.stringify({ fascia: data.fascia }));
+      localStorage.setItem(LS_LAST, JSON.stringify(Object.assign(JSON.parse(localStorage.getItem(LS_LAST) || '{}'), { fascia: data.fascia })));
       const again = e.submitter && e.submitter.value === 'again';
       lockForm(true);
       const ok = await mutate(isNew ? 'add' : 'update', 'Quote', data, row.id);
@@ -490,6 +524,97 @@
     bindCommon(() => mutate('delete', 'Quote', null, row.id), `${row.cognome} ${row.nome}`);
     openModal();
     if (isNew) form.elements.cognome.focus();
+  }
+
+  // Elenco incollato: una persona per riga. "Rossi Mario", "Rossi, Mario", "1. Rossi Mario 30"…
+  // Un numero in fondo alla riga è l'importo pagato da quella persona.
+  function parseElenco(text, ordine, importoBase) {
+    return String(text || '').split(/\r?\n/).map((l) => l
+      .replace(/^\s*(?:\d+\s*[.)\-:]?|[-•*·–—>])\s+/, '').replace(/^\s*[-•*·–—>]/, '')
+      .replace(/\s+/g, ' ').trim()).filter(Boolean).map((l) => {
+      let importo = importoBase;
+      const m = l.match(/^(.*?)[\s,;:-]+€?\s*(\d+(?:[.,]\d{1,2})?)\s*€?$/);
+      if (m && m[1].trim()) { importo = Number(m[2].replace(',', '.')); l = m[1].trim(); }
+      let cognome, nome;
+      if (/[,;]/.test(l)) { const p = l.split(/\s*[,;]\s*/); cognome = p[0]; nome = p.slice(1).join(' '); }
+      else {
+        const p = l.split(' ');
+        if (p.length === 1) { cognome = p[0]; nome = ''; }
+        else if (ordine === 'nc') { nome = p[0]; cognome = p.slice(1).join(' '); }
+        else {
+          // cognomi composti: "Lo Presti", "De Luca", "Di Mauro", "La Rosa"…
+          let k = 1;
+          while (k < p.length - 1 && /^(de|di|da|del|della|dello|dei|degli|dal|dalla|la|lo|li|le|san|santa|van|von|mc)$/i.test(p[k - 1])) k++;
+          cognome = p.slice(0, k).join(' '); nome = p.slice(k).join(' ');
+        }
+      }
+      const cap = (x) => String(x || '').trim().toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu, (a, b, c) => b + c.toUpperCase());
+      return { cognome: cap(cognome), nome: cap(nome), importo };
+    });
+  }
+
+  function formElenco(pre) {
+    const last = JSON.parse(localStorage.getItem(LS_LAST) || '{}');
+    const fa = fasciaAttuale();
+    pre = pre || {};
+    const fascia0 = pre.fascia || (fa && fa.id) || last.fascia || (S.data.fasce[0] || {}).id;
+    const imp0 = pre.importo !== undefined && pre.importo !== '' ? pre.importo : num((fasciaById(fascia0) || {}).prezzo) || '';
+    form.innerHTML = `<h2>Aggiungi un elenco</h2>
+      <div class="row2">
+        <label>Fascia<select name="fascia">${S.data.fasce.map((f) => opt(f.id, f.nome + (f.prezzo !== '' ? ` · ${eur(num(f.prezzo))}` : ''), fascia0)).join('')}</select></label>
+        <label>Pagato € (a testa)<input name="importo" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(imp0)}"></label>
+      </div>
+      <label>Chi prende le quote<select name="incassatoDa" required>${orgOpts(pre.incassatoDa || meOrg(), '— scegli —')}</select></label>
+      <p class="hint" id="gruppoHint"></p>
+      <label>Nomi (uno per riga)<textarea name="elenco" rows="9" required placeholder="Rossi Mario&#10;Bianchi Giulia&#10;Verdi Luca 30"></textarea></label>
+      <div class="seg" id="ordine"><label><input type="radio" name="ordine" value="cn" ${last.ordine !== 'nc' ? 'checked' : ''}>Cognome Nome</label><label><input type="radio" name="ordine" value="nc" ${last.ordine === 'nc' ? 'checked' : ''}>Nome Cognome</label></div>
+      <p class="hint">Puoi incollare direttamente da WhatsApp. Numeri e trattini a inizio riga vengono ignorati; un numero in fondo alla riga (es. "Verdi Luca 30") è quanto ha pagato quella persona.</p>
+      <label>Note (per tutti)<input name="note" value="${esc(pre.note)}" placeholder="es. pagato con Revolut"></label>
+      <div id="anteprima"></div>
+      <div class="actions">
+        <button type="button" class="btn ghost" data-act="close">Annulla</button>
+        <button type="submit" class="btn primary" id="salvaElenco">Salva</button>
+      </div>`;
+
+    const el = form.elements;
+    const updGruppo = () => { const g = gruppoDi(el.incassatoDa.value); $('#gruppoHint').textContent = g ? `Vanno nel gruppo: ${g.nome}` : (el.incassatoDa.value ? 'Questa persona non è in nessun gruppo (foglio Gruppi)' : ''); };
+    const righe = () => parseElenco(el.elenco.value, el.ordine.value, el.importo.value === '' ? 0 : Number(el.importo.value));
+    const key = (c, n) => `${String(c).trim().toLowerCase()}|${String(n).trim().toLowerCase()}`;
+    const preview = () => {
+      const rs = righe();
+      const giaIn = new Set(S.data.quote.map((q) => key(q.cognome, q.nome)));
+      const visti = new Set();
+      const html = rs.map((r, i) => {
+        const k = key(r.cognome, r.nome);
+        const warn = giaIn.has(k) ? '⚠ già in lista' : visti.has(k) ? '⚠ ripetuto' : '';
+        visti.add(k);
+        return `<tr><td class="muted">${i + 1}</td><td><b>${esc(r.cognome)}</b></td><td>${esc(r.nome) || '<span class="muted">—</span>'}</td><td class="num">${eur(r.importo)}</td><td class="gold small">${warn}</td></tr>`;
+      }).join('');
+      $('#anteprima').innerHTML = rs.length ? `<div class="card scroll" style="padding:6px 8px;max-height:240px">
+          <table><thead><tr><th>#</th><th>Cognome</th><th>Nome</th><th class="num">€</th><th></th></tr></thead><tbody>${html}</tbody>
+          <tfoot><tr><td></td><td colspan="2">${rs.length} ${rs.length === 1 ? 'persona' : 'persone'}</td><td class="num">${eur(sum(rs, (r) => r.importo))}</td><td></td></tr></tfoot></table></div>` : '';
+      $('#salvaElenco').textContent = rs.length ? `Salva ${rs.length} ${rs.length === 1 ? 'persona' : 'persone'}` : 'Salva';
+    };
+    el.incassatoDa.onchange = updGruppo; updGruppo();
+    el.fascia.onchange = () => { const f = fasciaById(el.fascia.value); el.importo.value = f && f.prezzo !== '' ? num(f.prezzo) : ''; preview(); };
+    el.importo.oninput = preview;
+    el.elenco.oninput = preview;
+    $('#ordine').onchange = preview;
+    preview();
+
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const rs = righe();
+      if (!rs.length) return toast('Scrivi almeno un nome', true);
+      if (rs.length > 300) return toast('Massimo 300 nomi alla volta', true);
+      const base = { fascia: el.fascia.value, incassatoDa: el.incassatoDa.value, note: el.note.value.trim(), gruppo: (gruppoDi(el.incassatoDa.value) || {}).id || '' };
+      localStorage.setItem(LS_LAST, JSON.stringify({ fascia: base.fascia, ordine: el.ordine.value }));
+      mutateMany('Quote', rs.map((r) => Object.assign({}, base, r)));
+      modal.close();
+    };
+    bindCommon(null, '');
+    openModal();
+    el.elenco.focus();
   }
 
   function formSpesa(row) {
@@ -678,7 +803,7 @@
   $('#fab').onclick = () => (S.view === 'spese' ? formSpesa() : S.view === 'cassa' ? formMovimento() : formQuota());
 
   $('#main').addEventListener('click', (e) => {
-    const t = e.target.closest('[data-toggle-stato],[data-edit-spesa],[data-edit-quota],[data-edit-mov],[data-fascia],[data-goto-fascia],[data-goto-gruppo],#fmine');
+    const t = e.target.closest('[data-toggle-stato],[data-edit-spesa],[data-edit-quota],[data-edit-mov],[data-fascia],[data-goto-fascia],[data-goto-gruppo],#fmine,#felenco');
     if (!t) return;
     const rid = t.dataset.toggleStato || t.dataset.editSpesa || t.dataset.editQuota || t.dataset.editMov;
     if (isTmp(rid)) { e.stopPropagation(); return toast('Un attimo, sto ancora salvando questa riga…'); }
@@ -689,6 +814,7 @@
     if (t.dataset.fascia) { S.f.fascia = t.dataset.fascia; return render(); }
     if (t.dataset.gotoFascia) { S.f = { fascia: t.dataset.gotoFascia, gruppo: 'all', q: '', mine: false }; S.view = 'ingressi'; return render(); }
     if (t.dataset.gotoGruppo !== undefined) { S.f = { fascia: 'all', gruppo: t.dataset.gotoGruppo || 'all', q: '', mine: false }; S.view = 'ingressi'; return render(); }
+    if (t.id === 'felenco') return formElenco();
     if (t.id === 'fmine') { S.f.mine = !S.f.mine; return render(); }
   });
   $('#main').addEventListener('input', (e) => {
