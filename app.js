@@ -16,13 +16,13 @@
   const S = {
     me: localStorage.getItem(LS_ME) || '',
     chiave: localStorage.getItem(LS_KEY) || '',
-    data: { organizzatori: [], fasce: [], gruppi: [], quote: [], spese: [], movimenti: [] },
+    data: { organizzatori: [], fasce: [], gruppi: [], quote: [], spese: [], movimenti: [], bar: [], lineup: [], sale: [] },
     loaded: false,
     view: 'riepilogo',
     f: { fascia: 'all', gruppo: 'all', q: '', mine: false },
   };
 
-  const TABLE_KEY = { Quote: 'quote', Spese: 'spese', Movimenti: 'movimenti' };
+  const TABLE_KEY = { Quote: 'quote', Spese: 'spese', Movimenti: 'movimenti', Bar: 'bar', Lineup: 'lineup' };
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (v) => (v === '' || v == null || isNaN(Number(v)) ? 0 : Number(v));
@@ -60,7 +60,7 @@
         { id: 'omaggio', nome: 'Omaggi', prezzo: 0, tipo: 'omaggio', dal: '', al: '' },
       ],
       gruppi: [{ id: 'g1', nome: 'Gruppo 1', membri: 'Organizzatore 1, Organizzatore 2' }, { id: 'g2', nome: 'Gruppo 2', membri: 'Organizzatore 3' }],
-      quote: [], spese, movimenti: [],
+      quote: [], spese, movimenti: [], bar: [], lineup: [], sale: [{ id: '1', nome: 'HOUSE' }, { id: '2', nome: 'COMMERCIALE' }],
     };
   }
 
@@ -110,7 +110,9 @@
     d.fasce = (d.fasce || []).filter((f) => f.id).map((f) => Object.assign(f, { id: String(f.id), dal: isoDay(f.dal), al: isoDay(f.al), tipo: String(f.tipo || 'lista').toLowerCase() }));
     d.gruppi = (d.gruppi || []).filter((g) => g.id).map((g) => Object.assign(g, { id: String(g.id), membriList: String(g.membri || '').split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) }));
     d.organizzatori = (d.organizzatori || []).map(String).filter(Boolean);
-    ['quote', 'spese', 'movimenti'].forEach((k) => (d[k] = d[k] || []));
+    ['quote', 'spese', 'movimenti', 'bar', 'lineup'].forEach((k) => (d[k] = d[k] || []));
+    d.sale = (d.sale && d.sale.length ? d.sale : [{ id: '1', nome: 'HOUSE' }, { id: '2', nome: 'COMMERCIALE' }]).map((x) => ({ id: String(x.id), nome: String(x.nome) }));
+    d.lineup.forEach((x) => { x.sala = String(x.sala || ''); x.dalle = oraIT(x.dalle); x.alle = oraIT(x.alle); });
     return d;
   }
 
@@ -122,7 +124,7 @@
     const key = TABLE_KEY[table];
     const before = S.data[key].slice();
     const old = before.find((x) => x.id === id);
-    const desc = (r) => (r ? (r.cognome ? `${r.cognome} ${r.nome || ''}`.trim() : r.voce || `${r.da || ''} → ${r.a || ''}`) : '');
+    const desc = (r) => (r ? (r.cognome ? `${r.cognome} ${r.nome || ''}`.trim() : r.voce || r.prodotto || r.nome || `${r.da || ''} → ${r.a || ''}`) : '');
     const tmpId = 'tmp-' + Math.random().toString(36).slice(2);
     if (action === 'add') S.data[key].push(Object.assign({}, row, { id: tmpId, creatoDa: S.me, creatoIl: new Date().toISOString() }));
     if (action === 'update') S.data[key] = S.data[key].map((x) => (x.id === id ? Object.assign({}, x, row, { modificatoDa: S.me }) : x));
@@ -189,6 +191,23 @@
   const gruppoDi = (nome) => S.data.gruppi.find((g) => g.membriList.some((m) => same(m, nome)));
   const gruppoQuota = (q) => { const g = gruppoDi(q.incassatoDa); return g ? g.id : (gruppoById(q.gruppo) ? String(q.gruppo) : ''); };
   const rigaSpesa = (s) => (num(s.qta) ? num(s.qta) * num(s.prezzo) : num(s.prezzo));
+  const rigaBar = (b) => (b.qta === '' || b.qta == null ? 1 : num(b.qta)) * num(b.prezzo);
+  const totBar = () => sum(S.data.bar, rigaBar);
+  const totDj = () => sum(S.data.lineup, (d) => num(d.cachet));
+  // Le spese "carico bar" e "dj" seguono da sole i totali di Bar e Line-up (come fa il server)
+  const AUTO = [{ voce: 'carico bar', tot: totBar, da: 'Bar', view: 'bar' }, { voce: 'dj', tot: totDj, da: 'Line-up', view: 'lineup' }];
+  const autoDi = (s) => AUTO.find((a) => same(a.voce, s && s.voce) && a.tot() > 0);
+  function applyAuto() {
+    AUTO.forEach((a) => {
+      const t = Math.round(a.tot() * 100) / 100;
+      if (!(t > 0)) return;
+      const s = S.data.spese.find((x) => same(x.voce, a.voce));
+      if (s) { s.prezzo = t; s.qta = 1; }
+    });
+  }
+  function oraIT(t) { const m = String(t || '').match(/(\d{1,2})[:.](\d{2})/); return m ? ('0' + m[1]).slice(-2) + ':' + m[2] : ''; }
+  const chiaveOra = (d) => (!d.dalle ? '9' : (d.dalle < '12:00' ? '1' : '0') + d.dalle);
+  const salaNome = (id) => (S.data.sale.find((x) => x.id === String(id)) || { nome: '' }).nome;
   const isCauzione = (s) => String(s.tipo).toLowerCase() === 'cauzione';
   const isSaldato = (s) => String(s.stato).toUpperCase() === 'SALDATO';
   const isOmaggio = (q) => (fasciaById(q.fascia) || {}).tipo === 'omaggio';
@@ -248,8 +267,9 @@
   // ------------------------------------------------------------- render
   function render() {
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === S.view));
-    $('#fab').title = S.view === 'spese' ? 'Nuova spesa' : S.view === 'cassa' ? 'Registra passaggio di soldi' : 'Nuovo ingresso';
-    $('#main').innerHTML = { riepilogo: viewRiepilogo, ingressi: viewIngressi, spese: viewSpese, cassa: viewCassa }[S.view]();
+    applyAuto();
+    $('#fab').title = { spese: 'Nuova spesa', cassa: 'Registra passaggio di soldi', bar: 'Aggiungi prodotto', lineup: 'Aggiungi DJ' }[S.view] || 'Nuovo ingresso';
+    $('#main').innerHTML = { riepilogo: viewRiepilogo, ingressi: viewIngressi, spese: viewSpese, cassa: viewCassa, bar: viewBar, lineup: viewLineup }[S.view]();
   }
 
   const kpi = (lbl, val, sub) => `<div class="card kpi"><div class="lbl">${lbl}</div><div class="val">${val}</div><div class="sub">${esc(sub)}</div></div>`;
@@ -410,7 +430,7 @@
         ${rows.length ? `<table>
           <thead><tr><th>Voce</th><th class="num hide-m">Q.tà</th><th class="num hide-m">Prezzo</th><th class="num">Totale</th><th class="hide-m">Tipo</th><th>Stato</th><th class="hide-m">Pagato da</th></tr></thead>
           <tbody>${rows.map((s) => `<tr class="click" data-edit-spesa="${esc(s.id)}">
-            <td><b>${esc(s.voce)}</b>${isCauzione(s) ? ' <span class="badge cauzione show-m-inline">Cauzione</span>' : ''}<div class="muted small">${s.pagatoDa ? `<span class="show-m-inline">pagato da ${esc(s.pagatoDa)} · </span>` : ''}${esc(s.note)}</div></td>
+            <td><b>${esc(s.voce)}</b>${isCauzione(s) ? ' <span class="badge cauzione show-m-inline">Cauzione</span>' : ''}${autoDi(s) ? ` <span class="badge auto" data-goto-view="${autoDi(s).view}">auto · ${autoDi(s).da}</span>` : ''}<div class="muted small">${s.pagatoDa ? `<span class="show-m-inline">pagato da ${esc(s.pagatoDa)} · </span>` : ''}${esc(s.note)}</div></td>
             <td class="num hide-m">${num(s.qta) || ''}</td>
             <td class="num hide-m">${eur(num(s.prezzo))}</td>
             <td class="num"><b>${eur(rigaSpesa(s))}</b></td>
@@ -420,6 +440,147 @@
           </tr>`).join('')}</tbody>
         </table>` : '<div class="empty">Nessuna spesa. Premi ＋ per aggiungerne una.</div>'}
       </div>`;
+  }
+
+  function viewBar() {
+    const rows = S.data.bar;
+    return `<div class="grid kpis">
+        ${kpi('Totale carico bar', eur(totBar()), 'va da solo nella spesa "carico bar"')}
+        ${kpi('Prodotti', rows.length, `${sum(rows, (b) => (b.qta === '' ? 1 : num(b.qta)))} pezzi in tutto`)}
+      </div>
+      <div class="toolbar"><button class="chip" id="felencoBar">📋 Incolla elenco</button></div>
+      <div class="card scroll" style="padding:6px 8px">
+        ${rows.length ? `<table>
+          <thead><tr><th>Prodotto</th><th class="num">Q.tà</th><th class="num">Prezzo</th><th class="num">Totale</th></tr></thead>
+          <tbody>${rows.map((b) => `<tr class="click" data-edit-bar="${esc(b.id)}">
+            <td><b>${esc(b.prodotto)}</b>${b.note ? `<div class="muted small">${esc(b.note)}</div>` : ''}</td>
+            <td class="num">${b.qta === '' ? '' : num(b.qta)}</td>
+            <td class="num">${eur(num(b.prezzo))}</td>
+            <td class="num"><b>${eur(rigaBar(b))}</b></td>
+          </tr>`).join('')}</tbody>
+          <tfoot><tr><td>Totale carico bar</td><td></td><td></td><td class="num">${eur(totBar())}</td></tr></tfoot>
+        </table>` : '<div class="empty">Nessun prodotto. Premi ＋ per aggiungere bottiglie, diluenti, ghiaccio…<br><span class="small">Finché la lista è vuota, la spesa "carico bar" resta la stima scritta a mano.</span></div>'}
+      </div>`;
+  }
+
+  function viewLineup() {
+    const djs = S.data.lineup;
+    const riga = (d) => `<tr class="click" data-edit-dj="${esc(d.id)}">
+        <td class="muted">${d.dalle || d.alle ? `${esc(d.dalle || '?')}–${esc(d.alle || '?')}` : '—'}</td>
+        <td><b>${esc(d.nome)}</b>${d.note ? `<div class="muted small">${esc(d.note)}</div>` : ''}</td>
+        <td class="num">${num(d.cachet) ? eur(num(d.cachet)) : '<span class="muted">—</span>'}</td>
+      </tr>`;
+    const tab = (list) => `<table><thead><tr><th>Orario</th><th>DJ</th><th class="num">Cachet</th></tr></thead><tbody>${list.map(riga).join('')}</tbody>
+      <tfoot><tr><td></td><td>${list.length} DJ</td><td class="num">${eur(sum(list, (d) => num(d.cachet)))}</td></tr></tfoot></table>`;
+    const sale = S.data.sale.map((sa) => {
+      const list = djs.filter((d) => d.sala === sa.id).sort((a, b) => chiaveOra(a).localeCompare(chiaveOra(b)));
+      return `<div class="card"><h3>${esc(sa.nome)}</h3>${list.length ? `<div class="scroll">${tab(list)}</div>` : '<div class="empty">Nessun DJ in questa sala.</div>'}</div>`;
+    }).join('');
+    const senza = djs.filter((d) => !S.data.sale.some((sa) => sa.id === d.sala));
+    return `<div class="grid kpis">
+        ${kpi('Totale DJ', eur(totDj()), 'va da solo nella spesa "dj"')}
+        ${kpi('DJ', djs.length, `${djs.filter((d) => num(d.cachet)).length} con cachet`)}
+      </div>
+      <div class="grid two">${sale}</div>
+      ${senza.length ? `<div class="card"><h3>DJ senza sala</h3><div class="scroll">${tab(senza)}</div></div>` : ''}
+      <p class="hint">Il nome delle sale si cambia nell'Excel (scheda line-up, celle B4 e F4).</p>`;
+  }
+
+  function formBar(row) {
+    const isNew = !row;
+    row = row || { qta: 1 };
+    form.innerHTML = `<h2>${isNew ? 'Nuovo prodotto bar' : 'Modifica prodotto'}</h2>
+      <label>Prodotto<input name="prodotto" value="${esc(row.prodotto)}" required placeholder="es. Vodka 1L, Tonica, Ghiaccio…"></label>
+      <div class="row2">
+        <label>Quantità<input name="qta" type="number" step="1" min="0" inputmode="numeric" value="${esc(row.qta)}"></label>
+        <label>Prezzo cad. €<input name="prezzo" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(row.prezzo)}" required></label>
+      </div>
+      <p class="hint" id="totBar"></p>
+      <label>Note<input name="note" value="${esc(row.note)}" placeholder="es. fornitore, cauzione vuoti…"></label>
+      ${stamp(isNew ? null : row)}
+      ${footer(isNew, isNew ? '<button type="submit" class="btn" value="again">Salva e aggiungi altro</button>' : '')}`;
+    const upd = () => { $('#totBar').textContent = 'Totale: ' + eur(rigaBar({ qta: form.elements.qta.value, prezzo: form.elements.prezzo.value })); };
+    form.elements.qta.oninput = upd; form.elements.prezzo.oninput = upd; upd();
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(form).entries());
+      data.prodotto = data.prodotto.trim();
+      data.qta = data.qta === '' ? '' : Number(data.qta);
+      data.prezzo = Number(data.prezzo || 0);
+      const again = e.submitter && e.submitter.value === 'again';
+      await mutate(isNew ? 'add' : 'update', 'Bar', data, row.id);
+      toast(`${data.prodotto} salvato ✓`);
+      if (again) { formBar(); form.elements.prodotto.focus(); } else modal.close();
+    };
+    bindCommon(() => mutate('delete', 'Bar', null, row.id), row.prodotto);
+    openModal();
+    if (isNew) form.elements.prodotto.focus();
+  }
+
+  // Elenco bar incollato: "10 Vodka 15" / "Vodka 10 x 15" / "Ghiaccio 80"
+  function parseBar(text) {
+    return String(text || '').split(/\r?\n/).map((l) => l.replace(/^\s*[-•*·–—>]\s*/, '').replace(/€/g, '').replace(/\s+/g, ' ').trim()).filter(Boolean).map((l) => {
+      let qta = '', prezzo = 0, prodotto = l, m;
+      if ((m = l.match(/^(\d+)\s*[x×]?\s+(.+?)\s+(\d+(?:[.,]\d{1,2})?)$/i))) { qta = Number(m[1]); prodotto = m[2]; prezzo = Number(m[3].replace(',', '.')); }
+      else if ((m = l.match(/^(.+?)\s+(\d+)\s*[x×*]\s*(\d+(?:[.,]\d{1,2})?)$/i))) { prodotto = m[1]; qta = Number(m[2]); prezzo = Number(m[3].replace(',', '.')); }
+      else if ((m = l.match(/^(.+?)\s+(\d+(?:[.,]\d{1,2})?)$/))) { prodotto = m[1]; prezzo = Number(m[2].replace(',', '.')); }
+      return { prodotto: prodotto.replace(/[\s:,;-]+$/, ''), qta, prezzo, note: '' };
+    });
+  }
+
+  function formElencoBar() {
+    form.innerHTML = `<h2>Incolla elenco bar</h2>
+      <label>Prodotti (uno per riga)<textarea name="elenco" rows="9" required placeholder="10 Vodka 15&#10;Tonica 48 x 1,20&#10;Ghiaccio 80"></textarea></label>
+      <p class="hint">Formati: "quantità prodotto prezzo" (10 Vodka 15), "prodotto quantità x prezzo" (Tonica 48 x 1,20) oppure "prodotto prezzo" (Ghiaccio 80). Il prezzo è quello di un pezzo.</p>
+      <div id="anteprima"></div>
+      <div class="actions"><button type="button" class="btn ghost" data-act="close">Annulla</button><button type="submit" class="btn primary" id="salvaElenco">Salva</button></div>`;
+    const preview = () => {
+      const rs = parseBar(form.elements.elenco.value);
+      $('#anteprima').innerHTML = rs.length ? `<div class="card scroll" style="padding:6px 8px;max-height:240px"><table>
+        <thead><tr><th>Prodotto</th><th class="num">Q.tà</th><th class="num">Prezzo</th><th class="num">Totale</th></tr></thead>
+        <tbody>${rs.map((b) => `<tr><td><b>${esc(b.prodotto)}</b></td><td class="num">${b.qta === '' ? '' : b.qta}</td><td class="num">${eur(b.prezzo)}</td><td class="num">${eur(rigaBar(b))}</td></tr>`).join('')}</tbody>
+        <tfoot><tr><td>${rs.length} prodotti</td><td></td><td></td><td class="num">${eur(sum(rs, rigaBar))}</td></tr></tfoot></table></div>` : '';
+      $('#salvaElenco').textContent = rs.length ? `Salva ${rs.length} prodotti` : 'Salva';
+    };
+    form.elements.elenco.oninput = preview;
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const rs = parseBar(form.elements.elenco.value);
+      if (!rs.length) return toast('Scrivi almeno un prodotto', true);
+      mutateMany('Bar', rs);
+      modal.close();
+    };
+    bindCommon(null, '');
+    openModal();
+    form.elements.elenco.focus();
+  }
+
+  function formDj(row) {
+    const isNew = !row;
+    row = row || { sala: (S.data.sale[0] || {}).id || '' };
+    form.innerHTML = `<h2>${isNew ? 'Nuovo DJ' : 'Modifica DJ'}</h2>
+      <label>Nome DJ<input name="nome" value="${esc(row.nome)}" required></label>
+      <label>Sala<select name="sala">${S.data.sale.map((sa) => opt(sa.id, sa.nome, row.sala)).join('')}${opt('', '— nessuna (solo cachet) —', row.sala)}</select></label>
+      <div class="row2">
+        <label>Dalle<input name="dalle" type="time" value="${esc(row.dalle)}"></label>
+        <label>Alle<input name="alle" type="time" value="${esc(row.alle)}"></label>
+      </div>
+      <label>Cachet €<input name="cachet" type="number" step="0.01" min="0" inputmode="decimal" value="${esc(row.cachet)}"></label>
+      <label>Note<input name="note" value="${esc(row.note)}"></label>
+      ${stamp(isNew ? null : row)}
+      ${footer(isNew)}`;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(form).entries());
+      data.nome = data.nome.trim();
+      data.cachet = data.cachet === '' ? '' : Number(data.cachet);
+      await mutate(isNew ? 'add' : 'update', 'Lineup', data, row.id);
+      toast(`${data.nome} salvato ✓`);
+      modal.close();
+    };
+    bindCommon(() => mutate('delete', 'Lineup', null, row.id), row.nome);
+    openModal();
+    if (isNew) form.elements.nome.focus();
   }
 
   function viewCassa() {
@@ -633,7 +794,9 @@
       <label>Note<input name="note" value="${esc(row.note)}"></label>
       ${stamp(isNew ? null : row)}
       ${footer(isNew)}`;
-    const upd = () => { $('#totSpesa').textContent = 'Totale: ' + eur(rigaSpesa({ qta: form.elements.qta.value, prezzo: form.elements.prezzo.value })); };
+    const au = isNew ? null : autoDi(row);
+    if (au) { form.elements.qta.readOnly = true; form.elements.prezzo.readOnly = true; }
+    const upd = () => { $('#totSpesa').textContent = 'Totale: ' + eur(rigaSpesa({ qta: form.elements.qta.value, prezzo: form.elements.prezzo.value })) + (au ? ` · calcolato in automatico dalla sezione ${au.da}` : ''); };
     form.elements.qta.oninput = upd; form.elements.prezzo.oninput = upd; upd();
     form.onsubmit = async (e) => {
       e.preventDefault();
@@ -800,12 +963,12 @@
   $('#btnLogout').onclick = showWho;
   $('#btnExport').onclick = exportExcel;
   $('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) { S.view = b.dataset.view; render(); window.scrollTo(0, 0); } };
-  $('#fab').onclick = () => (S.view === 'spese' ? formSpesa() : S.view === 'cassa' ? formMovimento() : formQuota());
+  $('#fab').onclick = () => (S.view === 'spese' ? formSpesa() : S.view === 'cassa' ? formMovimento() : S.view === 'bar' ? formBar() : S.view === 'lineup' ? formDj() : formQuota());
 
   $('#main').addEventListener('click', (e) => {
-    const t = e.target.closest('[data-toggle-stato],[data-edit-spesa],[data-edit-quota],[data-edit-mov],[data-fascia],[data-goto-fascia],[data-goto-gruppo],#fmine,#felenco');
+    const t = e.target.closest('[data-toggle-stato],[data-edit-spesa],[data-edit-quota],[data-edit-mov],[data-fascia],[data-goto-fascia],[data-goto-gruppo],[data-edit-bar],[data-edit-dj],[data-goto-view],#fmine,#felenco,#felencoBar');
     if (!t) return;
-    const rid = t.dataset.toggleStato || t.dataset.editSpesa || t.dataset.editQuota || t.dataset.editMov;
+    const rid = t.dataset.toggleStato || t.dataset.editSpesa || t.dataset.editQuota || t.dataset.editMov || t.dataset.editBar || t.dataset.editDj;
     if (isTmp(rid)) { e.stopPropagation(); return toast('Un attimo, sto ancora salvando questa riga…'); }
     if (t.dataset.toggleStato) { e.stopPropagation(); return toggleStato(t.dataset.toggleStato); }
     if (t.dataset.editSpesa) return formSpesa(S.data.spese.find((s) => s.id === t.dataset.editSpesa));
@@ -814,7 +977,11 @@
     if (t.dataset.fascia) { S.f.fascia = t.dataset.fascia; return render(); }
     if (t.dataset.gotoFascia) { S.f = { fascia: t.dataset.gotoFascia, gruppo: 'all', q: '', mine: false }; S.view = 'ingressi'; return render(); }
     if (t.dataset.gotoGruppo !== undefined) { S.f = { fascia: 'all', gruppo: t.dataset.gotoGruppo || 'all', q: '', mine: false }; S.view = 'ingressi'; return render(); }
+    if (t.dataset.gotoView) { e.stopPropagation(); S.view = t.dataset.gotoView; render(); return window.scrollTo(0, 0); }
+    if (t.dataset.editBar) return formBar(S.data.bar.find((s) => s.id === t.dataset.editBar));
+    if (t.dataset.editDj) return formDj(S.data.lineup.find((s) => s.id === t.dataset.editDj));
     if (t.id === 'felenco') return formElenco();
+    if (t.id === 'felencoBar') return formElencoBar();
     if (t.id === 'fmine') { S.f.mine = !S.f.mine; return render(); }
   });
   $('#main').addEventListener('input', (e) => {
